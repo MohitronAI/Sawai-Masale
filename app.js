@@ -1,4 +1,3 @@
-const searchInput = document.querySelector("#menu-search");
 const filterButtons = document.querySelectorAll(".filter-button");
 const menuGrid = document.querySelector("#menu-grid");
 const emptyMessage = document.querySelector("#empty-message");
@@ -22,7 +21,6 @@ const menuSections = window.SAWAI_MENU_SECTIONS;
 const productById = new Map(products.map((product) => [product.id, product]));
 
 let activeFilter = "all";
-let menuQuery = "";
 let cart = loadCart();
 
 function showMenuStatus(message) {
@@ -62,12 +60,16 @@ function loadCart() {
     const savedItems = JSON.parse(storedCart);
     if (!Array.isArray(savedItems)) throw new TypeError("Saved cart must be an array.");
 
-    return savedItems.filter((item) => {
-      return item
-        && productById.has(item.productId)
-        && Number.isInteger(item.quantity)
-        && item.quantity > 0;
-    }).map((item) => ({ productId: item.productId, quantity: item.quantity }));
+    const mergedItems = new Map();
+    savedItems.forEach((item) => {
+      if (!item
+        || !productById.has(item.productId)
+        || !Number.isInteger(item.quantity)
+        || item.quantity <= 0) return;
+
+      mergedItems.set(item.productId, (mergedItems.get(item.productId) || 0) + item.quantity);
+    });
+    return [...mergedItems].map(([productId, quantity]) => ({ productId, quantity }));
   } catch (error) {
     console.error("Could not read the saved cart.", error);
     showMenuStatus("The saved cart could not be read. A new cart has been started.");
@@ -96,14 +98,10 @@ function createMenuProductRow(product) {
   row.dataset.baseId = product.baseId;
 
   const summary = makeElement("div", "menu-product-summary");
+  const variants = product.variants.filter((variant) => variant.available !== false);
   const name = makeElement("span", "menu-product-name", product.name);
   name.title = product.description;
-  const variants = product.variants.filter((variant) => variant.available !== false);
-  const openButton = makeElement(
-    "button",
-    "menu-open-picker",
-    variants.length ? "Add to Cart" : "Unavailable"
-  );
+  const openButton = makeElement("button", "menu-open-picker", "Add to Cart");
   openButton.type = "button";
   openButton.disabled = variants.length === 0;
   openButton.dataset.openPicker = product.baseId;
@@ -114,17 +112,18 @@ function createMenuProductRow(product) {
   const picker = makeElement("div", "menu-product-picker");
   picker.id = `menu-picker-${product.baseId}`;
   picker.hidden = true;
-  const sizeLabel = makeElement("label", "", "Packet Size");
-  sizeLabel.htmlFor = `menu-size-${product.baseId}`;
   const sizeSelect = makeElement("select", "menu-size-select");
   sizeSelect.id = `menu-size-${product.baseId}`;
   sizeSelect.dataset.variantSelect = product.baseId;
+  sizeSelect.disabled = variants.length === 0;
   variants.forEach((variant) => {
     const option = makeElement("option", "", variant.unit);
     option.value = variant.id;
     sizeSelect.append(option);
   });
-  picker.append(sizeLabel, sizeSelect);
+  const sizeLabel = makeElement("label", "menu-size-field");
+  sizeLabel.append(makeElement("span", "", "Packet Size"), sizeSelect);
+  picker.append(sizeLabel);
 
   const quantityRow = makeElement("div", "menu-picker-quantity");
   quantityRow.append(makeElement("span", "", "Packets"));
@@ -134,30 +133,29 @@ function createMenuProductRow(product) {
   decrease.dataset.pickerQuantity = "-1";
   decrease.disabled = true;
   decrease.setAttribute("aria-label", `Decrease ${product.name} packet quantity`);
-  const count = makeElement("span", "menu-picker-count", "1");
+  const count = makeElement("span", "menu-picker-count", "0");
   count.setAttribute("aria-live", "polite");
   const increase = makeElement("button", "", "+");
   increase.type = "button";
   increase.dataset.pickerQuantity = "1";
+  increase.disabled = variants.length === 0;
   increase.setAttribute("aria-label", `Increase ${product.name} packet quantity`);
   controls.append(decrease, count, increase);
   quantityRow.append(controls);
   picker.append(quantityRow);
 
-  const addButton = makeElement("button", "button button-gold menu-picker-add", "Add");
-  addButton.type = "button";
-  addButton.dataset.confirmAdd = product.baseId;
-  picker.append(addButton);
-
   row.append(summary, picker);
+  const initialProductId = sizeSelect.value;
+  const initialCartItem = cart.find((item) => item.productId === initialProductId);
+  const initialQuantity = initialCartItem ? initialCartItem.quantity : 0;
+  count.textContent = String(initialQuantity);
+  decrease.disabled = initialQuantity === 0;
   return row;
 }
 
 function renderMenu() {
   const visibleProducts = products.filter((product) => {
-    const matchesCategory = activeFilter === "all" || product.category === activeFilter;
-    const text = `${product.name} ${product.description} ${product.unit}`.toLocaleLowerCase("mr");
-    return matchesCategory && text.includes(menuQuery);
+    return activeFilter === "all" || product.category === activeFilter;
   });
   const groupedProducts = new Map();
 
@@ -201,37 +199,50 @@ function renderMenu() {
   });
 
   emptyMessage.hidden = visibleSections > 0;
-  resultsMessage.textContent = menuQuery
-    ? `${visibleProducts.length} products found`
-    : `${visibleProducts.length} packet sizes`;
+  resultsMessage.textContent = `${visibleProducts.length} packet sizes`;
 }
 
 function persistAndRenderCart() {
   saveCart();
   renderCart();
+  syncMenuQuantities();
 }
 
-function addToCart(productId, quantity) {
+function getCartQuantity(productId) {
+  const item = cart.find((entry) => entry.productId === productId);
+  return item ? item.quantity : 0;
+}
+
+function syncMenuQuantities() {
+  menuGrid.querySelectorAll(".menu-product-row").forEach((row) => {
+    const productId = row.querySelector("[data-variant-select]").value;
+    const quantity = getCartQuantity(productId);
+    row.querySelector(".menu-picker-count").textContent = String(quantity);
+    row.querySelector('[data-picker-quantity="-1"]').disabled = quantity === 0;
+  });
+}
+
+function setCartQuantity(productId, quantity) {
   const product = productById.get(productId);
-  if (!product || product.available === false || !product.unit || !Number.isInteger(quantity) || quantity < 1) return;
+  if (!product || product.available === false || !product.unit || !Number.isInteger(quantity) || quantity < 0) return;
 
   const existingItem = cart.find((item) => item.productId === productId);
-  if (existingItem) {
-    existingItem.quantity += quantity;
+  if (quantity === 0) {
+    cart = cart.filter((item) => item.productId !== productId);
+  } else if (existingItem) {
+    existingItem.quantity = quantity;
   } else {
     cart.push({ productId, quantity });
   }
 
   persistAndRenderCart();
-  showMenuStatus(`Added to cart: ${product.name} · ${product.unit}.`);
 }
 
 function updateCartQuantity(productId, amount) {
   const item = cart.find((entry) => entry.productId === productId);
   if (!item) return;
 
-  item.quantity = Math.max(1, item.quantity + amount);
-  persistAndRenderCart();
+  setCartQuantity(productId, Math.max(0, item.quantity + amount));
 }
 
 function removeFromCart(productId) {
@@ -323,108 +334,43 @@ function normalizeIndianMobile(value) {
   return /^[6-9]\d{9}$/.test(nationalNumber) ? `+91 ${nationalNumber}` : null;
 }
 
-const tableTextSegmenter = typeof Intl.Segmenter === "function"
-  ? new Intl.Segmenter("mr", { granularity: "grapheme" })
-  : null;
-
-function getTableTextWidth(value) {
-  return tableTextSegmenter
-    ? Array.from(tableTextSegmenter.segment(value)).length
-    : Array.from(value).length;
-}
-
-function wrapTableCell(value, width) {
-  const lines = [];
-  let line = "";
-
-  value.split(/\s+/).forEach((word) => {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && getTableTextWidth(candidate) > width) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = candidate;
-    }
-  });
-
-  if (line) lines.push(line);
-  return lines.length ? lines : [""];
-}
-
-function formatOrderTable(items) {
-  const products = items.map((item) => productById.get(item.productId));
-  const longestProductName = Math.max(...products.map((product) => getTableTextWidth(product.name)));
-  const longestProductWord = Math.max(...products.flatMap((product) => {
-    return product.name.split(/\s+/).map(getTableTextWidth);
-  }));
-  const longestSizeWord = Math.max(...products.flatMap((product) => {
-    return product.unit.split(/\s+/).map(getTableTextWidth);
-  }));
-  const widths = [
-    Math.max(3, String(items.length).length),
-    Math.max(longestProductWord, Math.min(24, Math.max(18, longestProductName))),
-    Math.max(longestSizeWord, "PACK SIZE".length),
-    3
-  ];
-  const border = (left, joint, right) => {
-    return `${left}${widths.map((width) => "─".repeat(width + 2)).join(joint)}${right}`;
-  };
-  const row = (cells) => {
-    return `│ ${cells.map((cell, index) => {
-      return cell + " ".repeat(Math.max(0, widths[index] - getTableTextWidth(cell)));
-    }).join(" │ ")} │`;
-  };
-
-  const tableRows = items.flatMap((item, index) => {
-    const product = products[index];
-    const productLines = wrapTableCell(product.name, widths[1]);
-    const sizeLines = wrapTableCell(product.unit, widths[2]);
-    const lineCount = Math.max(productLines.length, sizeLines.length);
-    return Array.from({ length: lineCount }, (_, lineIndex) => row([
-      lineIndex === 0 ? String(index + 1) : "",
-      productLines[lineIndex] || "",
-      sizeLines[lineIndex] || "",
-      lineIndex === 0 ? String(item.quantity) : ""
-    ]));
-  });
-
-  return [
-    border("┌", "┬", "┐"),
-    row(["No.", "PRODUCT", "PACK SIZE", "QTY"]),
-    border("├", "┼", "┤"),
-    ...tableRows,
-    border("└", "┴", "┘")
-  ].join("\n");
-}
-
 function buildWhatsAppMessage(details) {
   const totalPackets = cart.reduce((total, item) => total + item.quantity, 0);
   const totalProducts = new Set(cart.map((item) => productById.get(item.productId).baseId)).size;
+  const orderItems = cart.map((item, index) => {
+    const product = productById.get(item.productId);
+    const packetLabel = item.quantity === 1 ? "packet" : "packets";
+    return [
+      `${index + 1}. *${product.name}*`,
+      `Packet Size: ${product.unit}`,
+      `*Quantity: ${item.quantity} ${packetLabel}*`
+    ].join("\n");
+  }).join("\n\n");
   const lines = [
-    "🛒 *NEW ORDER RECEIVED!*",
+    "🛒 *NEW CUSTOMER ORDER*",
     "",
     "━━━━━━━━━━━━━━━━━━",
     "",
-    "👤 *CUSTOMER DETAILS*",
+    "👤 *CUSTOMER INFORMATION*",
     "",
-    `Name    : ${details.name}`,
-    `Mobile  : ${details.mobile}`,
-    `Address : ${details.address}`,
+    `Customer Name: ${details.name}`,
+    `Mobile Number: ${details.mobile}`,
+    `Delivery Address: ${details.address}`,
     "",
     "━━━━━━━━━━━━━━━━━━",
     "",
-    "📦 *ORDER ITEMS*",
+    "📦 *ORDER DETAILS*",
     "",
-    formatOrderTable(cart),
+    orderItems,
+    "",
     "━━━━━━━━━━━━━━━━━━",
     "",
     "📊 *ORDER SUMMARY*",
     "",
-    `Total Products : ${totalProducts}`,
+    `Total Different Products: ${totalProducts}`,
+    `Total Packets: ${totalPackets}`,
     "",
-    `Total Packets  : ${totalPackets}`,
-    "",
-    `📝 Additional Notes: ${details.notes || "None"}`,
+    `Additional Notes: ${details.notes || "None"}`,
     "",
     "━━━━━━━━━━━━━━━━━━",
     "",
@@ -487,8 +433,6 @@ siteNavigation.addEventListener("click", (event) => {
 
   if (link.id === "gift-box-nav") {
     activeFilter = "all";
-    menuQuery = "";
-    searchInput.value = "";
     filterButtons.forEach((button) => {
       const isActive = button.dataset.filter === "all";
       button.classList.toggle("is-active", isActive);
@@ -500,16 +444,6 @@ siteNavigation.addEventListener("click", (event) => {
   mobileNavToggle.setAttribute("aria-expanded", "false");
   mobileNavToggle.setAttribute("aria-label", "Open navigation");
   siteNavigation.classList.remove("is-open");
-});
-
-document.querySelector("#search-toggle").addEventListener("click", () => {
-  searchInput.scrollIntoView({ behavior: "smooth", block: "center" });
-  searchInput.focus({ preventScroll: true });
-});
-
-searchInput.addEventListener("input", () => {
-  menuQuery = searchInput.value.trim().toLocaleLowerCase("mr");
-  renderMenu();
 });
 
 filterButtons.forEach((button) => {
@@ -528,39 +462,28 @@ menuGrid.addEventListener("click", (event) => {
   const openButton = event.target.closest("button[data-open-picker]");
   if (openButton) {
     const picker = openButton.closest(".menu-product-row").querySelector(".menu-product-picker");
-    const shouldOpen = picker.hidden;
-    menuGrid.querySelectorAll(".menu-product-picker:not([hidden])").forEach((openPicker) => {
-      openPicker.hidden = true;
-    });
-    menuGrid.querySelectorAll("button[data-open-picker]").forEach((button) => {
-      button.setAttribute("aria-expanded", "false");
-    });
-    picker.hidden = !shouldOpen;
-    openButton.setAttribute("aria-expanded", String(shouldOpen));
+    picker.hidden = !picker.hidden;
+    openButton.setAttribute("aria-expanded", String(!picker.hidden));
     return;
   }
 
   const quantityButton = event.target.closest("button[data-picker-quantity]");
   if (quantityButton) {
     const row = quantityButton.closest(".menu-product-row");
-    const count = row.querySelector(".menu-picker-count");
-    const quantity = Math.max(1, Number(count.textContent) + Number(quantityButton.dataset.pickerQuantity));
-    count.textContent = String(quantity);
-    row.querySelector('[data-picker-quantity="-1"]').disabled = quantity === 1;
-    return;
-  }
-
-  const addButton = event.target.closest("button[data-confirm-add]");
-  if (addButton) {
-    const row = addButton.closest(".menu-product-row");
     const productId = row.querySelector("select[data-variant-select]").value;
-    const quantity = Number(row.querySelector(".menu-picker-count").textContent);
-    addToCart(productId, quantity);
-    row.querySelector(".menu-picker-count").textContent = "1";
-    row.querySelector('[data-picker-quantity="-1"]').disabled = true;
-    row.querySelector(".menu-product-picker").hidden = true;
-    row.querySelector("button[data-open-picker]").setAttribute("aria-expanded", "false");
+    const quantity = getCartQuantity(productId) + Number(quantityButton.dataset.pickerQuantity);
+    setCartQuantity(productId, Math.max(0, quantity));
   }
+});
+
+menuGrid.addEventListener("change", (event) => {
+  const sizeSelect = event.target.closest("select[data-variant-select]");
+  if (!sizeSelect) return;
+
+  const row = sizeSelect.closest(".menu-product-row");
+  const quantity = getCartQuantity(sizeSelect.value);
+  row.querySelector(".menu-picker-count").textContent = String(quantity);
+  row.querySelector('[data-picker-quantity="-1"]').disabled = quantity === 0;
 });
 
 document.querySelector("#open-cart").addEventListener("click", () => {
