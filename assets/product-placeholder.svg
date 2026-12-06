@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img" aria-labelledby="title desc">
+  <title id="title">Product photo coming soon</title>
+  <desc id="desc">Illustrated placeholder packet in Sawai Masale colors</desc>
+  <rect width="480" height="320" fill="#f5eddd"/>
+  <circle cx="240" cy="158" r="118" fill="none" stroke="#d7aa42" stroke-width="2" opacity=".48"/>
+  <circle cx="240" cy="158" r="100" fill="none" stroke="#d7aa42" stroke-dasharray="3 7" opacity=".6"/>
+  <path d="M183 79h114l-8 18 18 147c1 10-7 18-17 18h-99c-10 0-18-8-17-18l18-147z" fill="#171512"/>
+  <path d="M183 97h114l3 25H180z" fill="#a92c24"/>
+  <path d="M194 152h92v63h-92z" fill="#fff8e9" stroke="#d7aa42" stroke-width="2"/>
+  <text x="240" y="176" fill="#171512" font-family="Georgia,serif" font-size="17" text-anchor="middle">SAWAI</text>
+  <text x="240" y="195" fill="#a92c24" font-family="Arial,sans-serif" font-size="8" letter-spacing="2" text-anchor="middle">MASALE</text>
+  <path d="M240 132v11m-5.5-5.5h11" stroke="#d7aa42" stroke-width="2"/>
+  <text x="240" y="288" fill="#786e60" font-family="Noto Sans Devanagari, Nirmala UI, sans-serif" font-size="13" text-anchor="middle">उत्पादनाचा फोटो लवकरच</text>
+</svg>
